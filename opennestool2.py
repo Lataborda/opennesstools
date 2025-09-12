@@ -1,6 +1,13 @@
-# app.py
+
+# opennesstoolv4.py
+# -----------------------------------------------------------------------------
+# Combina v3 (layout de preguntas) + v2 (Radar/Polar Bar y Sidebar controls)
+# -----------------------------------------------------------------------------
 import io
+import math
 from datetime import date
+from pathlib import Path
+from typing import Optional, List, Dict, Any
 from collections import defaultdict
 
 import numpy as np
@@ -10,111 +17,143 @@ import matplotlib.pyplot as plt
 import matplotlib.patheffects as pe
 from PIL import Image
 
-# -----------------------------
-# Page config & simple theme
-# -----------------------------
-st.set_page_config(page_title="Openness Assessment", layout="wide")
+# ===============================
+# Page config & theme accents
+# ===============================
+st.set_page_config(page_title="Openness Assessment (v4)", layout="wide")
 PRIMARY = "#1F4E5F"   # petroleum blue
 ACCENT  = "#3BAA8F"   # aqua green
 LIGHT   = "#F4F6F8"   # light gray
+GREY_TXT  = "#9CA3AF"
+GRID_GREY = "#E5E7EB"
 
-CUSTOM_CSS = """
-<style>
-:root{
-  --primary: #1F4E5F;
-  --bg-card: #FFFFFF;
-  --fg-card: #111827;
-  --border:  #E6E8EB;
-  --muted:   #6B7280;
-  --section: #F4F6F8;
-}
-html[data-theme="dark"]{
-  --primary: #9AD0DF;
-  --bg-card: #111827;
-  --fg-card: #E5E7EB;
-  --border:  #334155;
-  --muted:   #9CA3AF;
-  --section: #0B1220;
-}
-
-/* Títulos */
-h1, h2, h3 { color: var(--primary); }
-
-/* Tarjetas (Recommendations) */
-.card {
-  background: var(--bg-card);
-  color: var(--fg-card);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 1rem 1.1rem;
-  box-shadow: 0 2px 10px rgba(0,0,0,0.04);
-  margin-bottom: 0.8rem;
-}
-.card * { color: inherit; }            /* TODO lo interno hereda el color */
-.block-title { 
-  font-weight: 700; 
-  font-size: 1.1rem; 
-  color: var(--primary); 
-  margin-bottom: 0.35rem;
-}
-
-/* Secciones grises */
-.section {
-  background: var(--section);
-  border-radius: 16px;
-  padding: 1rem 1.1rem;
-}
-
-/* Links */
-a { color: #2f9683; }
-html[data-theme="dark"] a { color: #86d0c0; }
-
-/* Acentos de clasificación (bordes izquierdos) */
-.card-low    { border-left: 6px solid #D9534F; }
-.card-medium { border-left: 6px solid #F0AD4E; }
-.card-high   { border-left: 6px solid #5CB85C; }
-</style>
-"""
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
-
-
-# =============================================================================
-# MODE A) Questionnaire (1–5) with embedded APERTO grid + Radar/Polar Bar
-# =============================================================================
-APERTO_ITEMS = [
-  {"Dimension of openness":"OPEN NETWORK","Variable":"ON1","Questions":"How is the partnership regarding new actors?","Scale_5_text":"The network is able to connect and integrate new actors into the collaboration.","Scale_1_text":"The partnership is concentrated around a fixed number of actors."},
-  {"Dimension of openness":"OPEN NETWORK","Variable":"ON2","Questions":"How would you characterize the network of stakeholders?","Scale_5_text":"The stakeholder network is decentralized: no single leader; freedom for action.","Scale_1_text":"The stakeholder network is centralized: a leader is clearly identified and defines actions."},
-  {"Dimension of openness":"OPEN NETWORK","Variable":"ON3","Questions":"How would you define the management of the innovation process?","Scale_5_text":"Self-management and self-organization.","Scale_1_text":"Controlled from outside."},
-  {"Dimension of openness":"OPEN NETWORK","Variable":"ON4","Questions":"How would you define the governance of the innovation partnership?","Scale_5_text":"Governance is clear, transparent, and effective for all partners.","Scale_1_text":"Governance is unclear with no formalized rules."},
-
-  {"Dimension of openness":"OPEN COMMUNICATION","Variable":"OC1","Questions":"How would you define information sharing in the partnership?","Scale_5_text":"All partners trust shared information; it is reliable and complete.","Scale_1_text":"Information is unreliable and partners cannot validate it."},
-  {"Dimension of openness":"OPEN COMMUNICATION","Variable":"OC2","Questions":"How would you define the partnership in terms of communication?","Scale_5_text":"Open communication: all partners freely access the information they need.","Scale_1_text":"Restricted communication: partners have limited access to necessary information."},
-  {"Dimension of openness":"OPEN COMMUNICATION","Variable":"OC3","Questions":"How would you define data and knowledge documentation?","Scale_5_text":"Shared documentation that is searchable, reusable, and versioned.","Scale_1_text":"No shared documentation or ad-hoc fragmented notes."},
-
-  {"Dimension of openness":"OPEN DESIGN","Variable":"OD1","Questions":"How would you define co-design practices?","Scale_5_text":"Multi-actor co-design with early and continuous user/partner feedback.","Scale_1_text":"Design decided by a small core team with limited consultation."},
-  {"Dimension of openness":"OPEN DESIGN","Variable":"OD2","Questions":"How open are the specifications and artifacts?","Scale_5_text":"Specifications/artifacts are open and reusable across partners.","Scale_1_text":"Specifications/artifacts are closed or only shared case-by-case."},
-
-  {"Dimension of openness":"OPEN SPACE","Variable":"OSp1","Questions":"How would you define working spaces and collaboration settings?","Scale_5_text":"Shared, inclusive, accessible spaces (physical/virtual) that foster collaboration.","Scale_1_text":"Fragmented or private spaces with limited partner access."},
-  {"Dimension of openness":"OPEN SPACE","Variable":"OSp2","Questions":"How would you define the availability of tools and infrastructure?","Scale_5_text":"Common toolsets/infrastructure with fair access policies.","Scale_1_text":"Tools/infrastructure are siloed; access is restricted or opaque."},
-
-  {"Dimension of openness":"OPEN USE","Variable":"OU1","Questions":"How would you define usage rights for outputs and resources?","Scale_5_text":"Permissive use by all partners (clear licenses, minimal barriers).","Scale_1_text":"Restrictive use; unclear licenses or heavy gatekeeping."},
-  {"Dimension of openness":"OPEN USE","Variable":"OU2","Questions":"How would you define reuse and adaptation of outputs?","Scale_5_text":"Outputs are designed for reuse, adaptation, and scaling.","Scale_1_text":"Outputs are difficult to reuse or adapt."},
-
-  {"Dimension of openness":"OPEN RESEARCH","Variable":"OR1","Questions":"How would you define participation in the research process?","Scale_5_text":"Broad, structured participation of stakeholders across stages.","Scale_1_text":"Narrow participation; decisions concentrated in a few actors."},
-  {"Dimension of openness":"OPEN RESEARCH","Variable":"OR2","Questions":"How would you define data practices in research?","Scale_5_text":"Data are FAIR (findable, accessible, interoperable, reusable).","Scale_1_text":"Data are closed, poorly documented, or hard to access."},
-  {"Dimension of openness":"OPEN RESEARCH","Variable":"OR3","Questions":"How would you define transparency and reproducibility?","Scale_5_text":"Transparent methods; shared code/materials for reproducibility.","Scale_1_text":"Opaque methods; materials/code unavailable."},
-
-  {"Dimension of openness":"OPEN SOCIETY","Variable":"OS1","Questions":"How would you define societal engagement?","Scale_5_text":"Active engagement with communities; inclusive benefits considered.","Scale_1_text":"Limited or no engagement with affected communities."},
-  {"Dimension of openness":"OPEN SOCIETY","Variable":"OS2","Questions":"How would you define alignment with public interest?","Scale_5_text":"Clear alignment; public value and ethics integrated into decisions.","Scale_1_text":"Public interest is not explicitly considered."},
-
-  {"Dimension of openness":"OPEN MIND","Variable":"OM1","Questions":"How would you define attitudes toward collaboration and learning?","Scale_5_text":"High trust, curiosity, reflexivity; willingness to learn and adapt.","Scale_1_text":"Low trust; resistance to change or external collaboration."},
-  {"Dimension of openness":"OPEN MIND","Variable":"OM2","Questions":"How would you define the culture of feedback?","Scale_5_text":"Constructive feedback loops are institutionalized.","Scale_1_text":"Feedback is sporadic, defensive, or discouraged."}
-]
+APP_TITLE = "Openness Assessment (v4)"
 APERTO_COLS = ["Dimension of openness","Variable","Questions","Scale_5_text","Scale_1_text"]
+SURVEY2_PATH = Path("/mnt/data/Survey2.xlsx")
 
-# =============================================================================
-# RECOMMENDATIONS (per dimension & level)
-# =============================================================================
+# ---------------- CSS básico (tarjetas y secciones, estilo v2) ----------------
+st.markdown("""
+<style>
+:root{ --primary:#1F4E5F; --bg-card:#FFFFFF; --fg-card:#111827; --border:#E6E8EB; --muted:#6B7280; --section:#F4F6F8; }
+html[data-theme="dark"]{ --primary:#9AD0DF; --bg-card:#111827; --fg-card:#E5E7EB; --border:#334155; --muted:#9CA3AF; --section:#0B1220; }
+h1, h2, h3 { color: var(--primary); }
+.section { background: var(--section); border-radius: 16px; padding: 1rem 1.1rem; }
+.card { background: var(--bg-card); color: var(--fg-card); border:1px solid var(--border);
+        border-radius:14px; padding:1rem 1.1rem; box-shadow:0 2px 10px rgba(0,0,0,0.04); margin-bottom:.8rem; }
+.block-title { font-weight:700; font-size:1.05rem; color: var(--primary); margin-bottom:.35rem; }
+.card-low{border-left:6px solid #D9534F;} .card-medium{border-left:6px solid #F0AD4E;} .card-high{border-left:6px solid #5CB85C;}
+.aperto-anchor{font-weight:600;}
+/* radios horizontales centrados; sin fila de números superior */
+div[role="radiogroup"]{ display:flex !important; flex-direction:row !important; gap:1.2rem; justify-content:center; }
+</style>
+""", unsafe_allow_html=True)
+
+# ===============================
+# Fallback APERTO items (de v3)
+# ===============================
+APERTO_ITEMS_FALLBACK = [
+    {'Dimension of openness': 'OPENNES IN THE COLLABORATIVE STRUCTURE', 'Variable': 'ON1',
+     'Questions': "How would you define the partnership’s capacity to integrate new actors and/or to generate new connexions with other stakeholders?",
+     'Scale_5_text': 'The partnership is able to connect and to integrate new actors in the collaboration.',
+     'Scale_1_text': 'The partnership is concentrated around a fixed number of actors and have limited capacities to integrate new actors.'},
+    {'Dimension of openness': 'OPENNES IN THE COLLABORATIVE STRUCTURE', 'Variable': 'ON2',
+     'Questions': 'How would you define the diversity of stakeholders? In particular, are farmers, producers, citizens, end-users involved in the activities?',
+     'Scale_5_text': 'The partnership involves diverse stakeholders, including producers and end-users. These categories are among the most important stakeholders in the network.',
+     'Scale_1_text': 'The partnership involves mainly one type of stakeholder (e.g. scientists). Producers and end-users are not directly involved in the activities.'},
+    {'Dimension of openness': 'OPENNES IN THE COLLABORATIVE STRUCTURE', 'Variable': 'ON3',
+     'Questions': 'How would you characterize the network of stakeholders?',
+     'Scale_5_text': 'The network of stakeholders is decentralized : there is no single leader, everyone has a freedom for action.',
+     'Scale_1_text': 'The network of stakholders is centralized : the leader is clearly identified, and define actions.'},
+    {'Dimension of openness': 'OPENNES IN THE COLLABORATIVE STRUCTURE', 'Variable': 'ON4',
+     'Questions': 'How would you define the level of governance and self-organization of the collaboration?',
+     'Scale_5_text': 'Self-organization.', 'Scale_1_text': 'Controlled from outside.'},
+    {'Dimension of openness': 'OPENNES IN THE COLLABORATIVE STRUCTURE', 'Variable': 'ON5',
+     'Questions': 'How is the governance designed?',
+     'Scale_5_text': 'Governance rules and decision-making processes are clear and jointly agreed by all partners.',
+     'Scale_1_text': 'Governance is unclear with no formalized rules.'},
+
+    {'Dimension of openness': 'OPENNESS IN COMMUNICATION AND INFORMATION SHARING', 'Variable': 'OC1',
+     'Questions': 'How would you define the quality and reliability of information in the partnership?',
+     'Scale_5_text': 'Information is reliable, partners can validate it across sources, and it is shared transparently.',
+     'Scale_1_text': 'Information is not reliable, and partners have difficulties validating it.'},
+    {'Dimension of openness': 'OPENNESS IN COMMUNICATION AND INFORMATION SHARING', 'Variable': 'OC2',
+     'Questions': 'How would you define the balance in information-sharing among partners?',
+     'Scale_5_text': 'Information-sharing is balanced and reciprocal among partners.',
+     'Scale_1_text': 'There is unbalance in information-sharing among partners.'},
+    {'Dimension of openness': 'OPENNESS IN COMMUNICATION AND INFORMATION SHARING', 'Variable': 'OC3',
+     'Questions': 'How would you define data and knowledge documentation and access?',
+     'Scale_5_text': '5: Data are open, properly documented, and easy to find/access/reuse.',
+     'Scale_1_text': '1: Data are closed, poorly documented, or hard to find/access/reuse.'},
+    {'Dimension of openness': 'OPENNESS IN COMMUNICATION AND INFORMATION SHARING', 'Variable': 'OC4',
+     'Questions': 'How would you define the formalization of communication rules?',
+     'Scale_5_text': 'Information sharing is protected in a formal partnership agreement that is clear to all partners.',
+     'Scale_1_text': 'Information sharing is protected in an informal partnership agreement that is not clear to all partners.'},
+
+    {'Dimension of openness': 'OPEN DESIGN', 'Variable': 'OD1',
+     'Questions': 'How is the design of activities and roles decided?',
+     'Scale_5_text': 'The partnership jointly designs activities and allocates roles through participatory mechanisms.',
+     'Scale_1_text': 'Design decided by a small core team with limited consultation.'},
+    {'Dimension of openness': 'OPEN DESIGN', 'Variable': 'OD2',
+     'Questions': 'At which stages of the process does collaboration effectively occur?',
+     'Scale_5_text': 'Collaboration occurs across multiple stages (design, implementation, evaluation).',
+     'Scale_1_text': 'Collaboration happens only at one stage.'},
+    {'Dimension of openness': 'OPEN DESIGN', 'Variable': 'OD3',
+     'Questions': 'How flexible/adaptable is the design?',
+     'Scale_5_text': 'Design process allows iteration, feedback and adaptation.', 'Scale_1_text': 'Design process is formalized and has few flexibilities.'},
+
+    {'Dimension of openness': 'OPEN SPACE', 'Variable': 'OSp1',
+     'Questions': 'How is the collaborative space defined?',
+     'Scale_5_text': 'The space is articulated across multiple sites with clear interfaces.',
+     'Scale_1_text': 'The space has no boundaries and is not defined.'},
+
+    {'Dimension of openness': 'OPEN USE', 'Variable': 'OU1',
+     'Questions': 'How would you characterize the freedom to use, modify and redistribute outputs?',
+     'Scale_5_text': 'Users can freely use, modify and redistribute outputs.',
+     'Scale_1_text': 'The user cannot use, modify or distribute the output.'},
+    {'Dimension of openness': 'OPEN USE', 'Variable': 'OU2',
+     'Questions': 'How would you define licensing and protection of outputs?',
+     'Scale_5_text': 'Open licensing and transparent conditions of use.',
+     'Scale_1_text': 'Data is usable with restriction of use (cost, time, etc).'},
+    {'Dimension of openness': 'OPEN USE', 'Variable': 'OU3',
+     'Questions': 'Is there a community around outputs that shares and improves them?',
+     'Scale_5_text': 'Active community exists and shares/improves outputs.',
+     'Scale_1_text': 'There is no community that sponatenously share outputs.'},
+
+    {'Dimension of openness': 'OPEN RESEARCH', 'Variable': 'OR1',
+     'Questions': 'How central is “Research” in the collaboration?',
+     'Scale_5_text': 'Research is one actor among others; leadership is shared/rotating.',
+     'Scale_1_text': 'Research is central/leader'},
+    {'Dimension of openness': 'OPEN RESEARCH', 'Variable': 'OR2',
+     'Questions': 'Could the contribution of Research be replaced by other actors without significant loss?',
+     'Scale_5_text': 'Contribution of research could be replaced by other actors without loss.',
+     'Scale_1_text': 'Contribution of research could be replaced by other actors with difficulty.'},
+
+    {'Dimension of openness': 'OPEN SOCIETY', 'Variable': 'OS1',
+     'Questions': 'How clear is the contribution to public interest and societal value?',
+     'Scale_5_text': 'Public interest is explicit and guides decisions.',
+     'Scale_1_text': 'Public interest is not explicitly considered.'},
+    {'Dimension of openness': 'OPEN SOCIETY', 'Variable': 'OS2',
+     'Questions': 'How explicit is the strategy for dissemination and reuse (to reach the public/beneficiaries)?',
+     'Scale_5_text': 'Clear dissemination strategy to reach the public/beneficiaries and enable reuse.',
+     'Scale_1_text': 'The research output is unknown. There is no strategy to enable reuse of outputs.'},
+    {'Dimension of openness': 'OPEN SOCIETY', 'Variable': 'OS3',
+     'Questions': 'How strong is the engagement with affected communities / users?',
+     'Scale_5_text': '5: Clear alignment; public value and ethics integrated; active engagement with affected communities/users.',
+     'Scale_1_text': '1: Limited or no engagement with affected communities/users.'},
+
+    {'Dimension of openness': 'OPEN MIND', 'Variable': 'OM1',
+     'Questions': 'How would you characterize the openness to external ideas and feedback (trust/mindset)?',
+     'Scale_5_text': 'High trust, curiosity and openness to external ideas; collaborative mindset.',
+     'Scale_1_text': 'I have difficulties to value other ideas, I have difficulties on trusting.'},
+    {'Dimension of openness': 'OPEN MIND', 'Variable': 'OM2',
+     'Questions': 'How does the group assimilate and transform feedback?',
+     'Scale_5_text': 'Feedback is solicited, integrated, and used to adapt actions.',
+     'Scale_1_text': 'The group has difficulties to assimilate and transform feedback.'},
+]
+
+# ===============================
+# Recomendaciones (sistema v2)
+# ===============================
 RECS = {
     "OPEN NETWORK": {
         "Low":   "Map missing stakeholders beyond recurrent partners; publish open onboarding (MoUs, light-weight entry rules) and rotate facilitation to avoid centralization.",
@@ -168,7 +207,7 @@ FALLBACK_HIGH   = "Protect and scale what works: codify practices, mentor new te
 
 def get_recommendation(dim: str, cls: str) -> str:
     dim = str(dim).strip()
-    cls = str(cls).strip().title()  # "low" -> "Low"
+    cls = str(cls).strip().title()
     recs_dim = RECS.get(dim, {})
     if cls in recs_dim:
         return recs_dim[cls]
@@ -177,22 +216,59 @@ def get_recommendation(dim: str, cls: str) -> str:
     if cls == "High": return FALLBACK_HIGH
     return "No recommendation available."
 
-# =============================================================================
-# Utilities (shared)
-# =============================================================================
+# ===============================
+# Data loading (como v3)
+# ===============================
+def try_load_survey2(path: Path) -> Optional[pd.DataFrame]:
+    if not path.exists(): return None
+    try:
+        xls = pd.ExcelFile(path)
+        sheet = None
+        for s in xls.sheet_names:
+            if "after" in s.lower() and "analysis" in s.lower():
+                sheet = s; break
+        df = pd.read_excel(path, sheet_name=sheet if sheet else 0)
+
+        rename_map = {}
+        for c in df.columns:
+            cl = str(c).strip().lower()
+            if cl.startswith("dimension"): rename_map[c] = "Dimension of openness"
+            elif cl.startswith("variable"): rename_map[c] = "Variable"
+            elif "question" in cl:          rename_map[c] = "Questions"
+            elif "scale_5" in cl:           rename_map[c] = "Scale_5_text"
+            elif "scale_1" in cl:           rename_map[c] = "Scale_1_text"
+        if rename_map: df = df.rename(columns=rename_map)
+
+        df = df[[c for c in APERTO_COLS if c in df.columns]].copy()
+        df = df.dropna(how="all")
+        if "Dimension of openness" in df.columns:
+            df["Dimension of openness"] = df["Dimension of openness"].ffill()
+        df = df.dropna(subset=["Variable","Questions","Scale_1_text","Scale_5_text"], how="any")
+        return df
+    except Exception:
+        return None
+
+def load_aperto_items() -> List[Dict[str, Any]]:
+    df = try_load_survey2(SURVEY2_PATH)
+    if df is None or df.empty: return APERTO_ITEMS_FALLBACK
+    rows = df.to_dict(orient="records")
+    return [{k: (str(v).strip() if pd.notna(v) else "") for k, v in r.items()} for r in rows]
+
+# ===============================
+# Utilidades de clasificación (v2)
+# ===============================
 def classify_openness(x: float, low_max: float, med_max: float) -> str:
     if np.isnan(x): return "N/A"
-    if x < low_max:       return "Low"
-    elif x <= med_max:    return "Medium"
-    else:                 return "High"
+    if x < low_max: return "Low"
+    elif x <= med_max: return "Medium"
+    else: return "High"
 
-def preserve_order(seq):
+def preserve_order(seq):  # mantiene el orden de aparición de dimensiones
     return list(dict.fromkeys(seq))
 
-# ----- Chart utilities (compact & pretty) -----
-GREY_TXT  = "#9CA3AF"
-GRID_GREY = "#E5E7EB"
-
+# ===============================
+# Gráficos estilo v2 (Radar / Polar Bar)
+# ===============================
 def _multiline(s: str) -> str:
     return "\n".join(s.replace("_", " ").split())
 
@@ -207,11 +283,9 @@ def plot_polar_bar(dimensions_df, size_px=560):
     colors = [color_map.get(c, "#6B7280") for c in classes]
     labels_ml = [_multiline(s) for s in labels]
 
-    dpi = 120
-    size_in = size_px / dpi
+    dpi = 120; size_in = size_px / dpi
     fig, ax = plt.subplots(figsize=(size_in, size_in), dpi=dpi, subplot_kw={'projection': 'polar'})
-    fig.patch.set_facecolor("white")
-    ax.set_facecolor("white")
+    fig.patch.set_facecolor("white"); ax.set_facecolor("white")
 
     ax.bar(np.linspace(0, 2*np.pi, 360), [3]*360, width=np.deg2rad(1), bottom=0,
            color=GREY_TXT, alpha=0.06, edgecolor=None, zorder=0)
@@ -219,21 +293,18 @@ def plot_polar_bar(dimensions_df, size_px=560):
     ax.set_ylim(0, 5.0)
     ax.yaxis.grid(color=GRID_GREY, alpha=0.45, linestyle="--")
     ax.xaxis.grid(color=GRID_GREY, alpha=0.35)
-    ax.set_yticks([1,2,3,4,5])
-    ax.set_yticklabels(["1","2","3","4","5"], color=GREY_TXT, fontsize=9)
+    ax.set_yticks([1,2,3,4,5]); ax.set_yticklabels(["1","2","3","4","5"], color=GREY_TXT, fontsize=9)
 
     width = 2*np.pi/N * 0.80
-    ax.bar(angles, values, width=width, bottom=0,
-           color=colors, alpha=0.88, edgecolor="white", linewidth=1.0, zorder=2)
+    ax.bar(angles, values, width=width, bottom=0, color=colors, alpha=0.88,
+           edgecolor="white", linewidth=1.0, zorder=2)
 
     ax.set_xticks(angles); ax.set_xticklabels([])
     r_label = 4.70
     for ang, lab in zip(angles, labels_ml):
-        ax.text(ang, r_label, lab, ha="center", va="center",
-                fontsize=9, fontweight="bold", color=PRIMARY)
+        ax.text(ang, r_label, lab, ha="center", va="center", fontsize=9, fontweight="bold", color=PRIMARY)
 
-    ax.set_title("Openness Polar Bar", va='bottom', fontsize=12,
-                 fontweight='bold', color=PRIMARY, pad=6)
+    ax.set_title("Openness Polar Bar", va='bottom', fontsize=12, fontweight='bold', color=PRIMARY, pad=6)
     fig.tight_layout(pad=0.4)
     return fig
 
@@ -245,38 +316,76 @@ def plot_radar(dimensions_df, size_px=560):
     values_closed = np.concatenate([values, values[:1]])
     angles_closed = np.concatenate([angles, angles[:1]])
 
-    dpi = 120
-    size_in = size_px / dpi
+    dpi = 120; size_in = size_px / dpi
     fig = plt.figure(figsize=(size_in, size_in), dpi=dpi)
     ax = fig.add_subplot(111, projection='polar')
-    fig.patch.set_facecolor("white")
-    ax.set_facecolor("white")
+    fig.patch.set_facecolor("white"); ax.set_facecolor("white")
 
     ax.plot(angles_closed, values_closed, linewidth=2, color=PRIMARY)
     ax.fill(angles_closed, values_closed, alpha=0.12, color=PRIMARY)
 
     ax.set_ylim(1, 5.0)
-    ax.set_yticks([1,2,3,4,5])
-    ax.set_yticklabels(["1","2","3","4","5"], color=GREY_TXT, fontsize=9)
-    ax.yaxis.grid(color=GRID_GREY, alpha=0.45, linestyle="--")
-    ax.xaxis.grid(color=GRID_GREY, alpha=0.35)
+    ax.set_yticks([1,2,3,4,5]); ax.set_yticklabels(["1","2","3","4","5"], color=GREY_TXT, fontsize=9)
+    ax.yaxis.grid(color=GRID_GREY, alpha=0.45, linestyle="--"); ax.xaxis.grid(color=GRID_GREY, alpha=0.35)
 
     labels_ml = [_multiline(s) for s in labels]
     ax.set_xticks(angles); ax.set_xticklabels([])
     r_label = 4.70
     for ang, lab in zip(angles, labels_ml):
-        ax.text(ang, r_label, lab, ha="center", va="center",
-                fontsize=9, fontweight="bold", color=PRIMARY)
+        ax.text(ang, r_label, lab, ha="center", va="center", fontsize=9, fontweight="bold", color=PRIMARY)
 
     ax.set_theta_offset(np.pi/2); ax.set_theta_direction(-1)
-    ax.set_title("Openness Radar", va='bottom', fontsize=12,
-                 fontweight='bold', color=PRIMARY, pad=6)
+    ax.set_title("Openness Radar", va='bottom', fontsize=12, fontweight='bold', color=PRIMARY, pad=6)
     fig.tight_layout(pad=0.4)
     return fig
 
-# =============================================================================
-# MODE B) 2-Axis Matrix (1–3) — with anti-overlap label placement
-# =============================================================================
+# ===============================
+# Preguntas (v3) – radios horizontales sin fila de números superior
+# ===============================
+def render_likert_question(code: str, title: str, caption: str, left_anchor: str, right_anchor: str, key: Optional[str]=None) -> str:
+    key = key or f"{code}_radio"
+    st.subheader(title)
+    if caption: st.caption(caption)
+    colL, colC, colR = st.columns([3,4,3], vertical_alignment="top")
+    with colL: st.markdown(f"<div class='aperto-anchor'>{left_anchor}</div>", unsafe_allow_html=True)
+    with colC:
+        choice = st.radio(label="", options=["1","2","3","4","5"], horizontal=True, label_visibility="collapsed", key=key)
+    with colR: st.markdown(f"<div class='aperto-anchor'>{right_anchor}</div>", unsafe_allow_html=True)
+    st.markdown(f"**Selected:** {choice}")
+    return choice
+
+def render_aperto_block(items: List[Dict[str, Any]], block_title: Optional[str]=None) -> Dict[str, int]:
+    if block_title: st.markdown(f"### {block_title}")
+    scores: Dict[str, int] = {}
+    for row in items:
+        code = row.get("Variable","").strip()
+        q = str(row.get("Questions","")).strip()
+        left = str(row.get("Scale_1_text","")).strip()
+        right = str(row.get("Scale_5_text","")).strip()
+        title = f"{code} – {q.split('?')[0].strip()}."
+        sel = render_likert_question(code, title, q, left, right, key=f"{code}_radio")
+        scores[code] = int(sel) if sel and sel.isdigit() else 3
+    return scores
+
+def group_by_dimension(items: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
+    grouped: Dict[str, List[Dict[str, Any]]] = {}
+    for it in items:
+        dim = it.get("Dimension of openness","").strip()
+        grouped.setdefault(dim, []).append(it)
+    return grouped
+
+def compute_dimension_averages(scores: Dict[str, int], groups: Dict[str, List[Dict[str, Any]]]) -> pd.DataFrame:
+    rows = []
+    for dim, its in groups.items():
+        vals = [scores.get(it.get("Variable","").strip()) for it in its if it.get("Variable","").strip() in scores]
+        vals = [v for v in vals if v is not None]
+        avg = round(sum(vals)/len(vals), 3) if vals else np.nan
+        rows.append({"Dimension": dim, "Avg (1–5)": avg, "n_Variables": len(vals)})
+    return pd.DataFrame(rows)
+
+# ===============================
+# Modo B (matriz 1–3) – traído de v2
+# ===============================
 def collect_scores_en(dim_name, questions, key_prefix):
     st.header(dim_name)
     scores = []
@@ -302,62 +411,21 @@ Q_ENGAGEMENT = [
     ("How many actors were actively involved in the project?", {
         "More than 5 actors": 3, "4 actors": 2.5, "3 actors": 2, "2 actors": 1.5, "1 actor or none": 1
     }),
-    ("How would you describe the project governance?", {
-        "Clear and effective governance": 3, "Mostly effective governance": 2.5,
-        "Moderate, with issues": 2, "Unclear or weak": 1.5, "No governance": 1
-    }),
-    ("How well were ideas listened to among actors?", {
-        "Consistent active listening": 3, "Good listening capacity": 2.5,
-        "Moderate": 2, "Limited": 1.5, "No listening": 1
-    }),
-    ("How did the project adapt to changes?", {
-        "High adaptability": 3, "Good adaptation": 2.5, "Moderate": 2, "Limited": 1.5, "None": 1
-    }),
-    ("How did the project respond to unexpected challenges?", {
-        "Immediate and effective response": 3, "Generally fast": 2.5,
-        "Moderate": 2, "Slow and not effective": 1.5, "No response": 1
-    }),
 ]
 Q_APPLICATION = [
     ("How accessible is the generated knowledge?", {
         "Free and unrestricted": 3, "Mostly free": 2.5, "With significant restrictions": 2,
         "Only with specific permissions": 1.5, "Closed": 1
     }),
-    ("Is the use, modification or redistribution allowed and facilitated?", {
-        "No restrictions": 3, "Minor restrictions": 2.5, "Significant restrictions": 2,
-        "Use only, no modification": 1.5, "Not allowed": 1
-    }),
-    ("How did actors participate in the solution design?", {
-        "Participation in all stages": 3, "Frequent, structured participation": 2.5,
-        "Moderate with partial structure": 2, "Minimal with weak structure": 1.5, "No participation": 1
-    }),
 ]
 Q_INFRA = [
     ("What level of trust and transparency existed among partners?", {
-        "High trust and clear transparency": 3, "Generally good": 2.5,
-        "Moderate": 2, "Low trust or opaque": 1.5, "No trust/opaque": 1
-    }),
-    ("How would you describe shared resources, rules, and tools?", {
-        "Shared; explicit rules; common toolset": 3, "Mostly shared; some explicit rules": 2.5,
-        "Partially shared": 2, "Sparsely shared; weak rules": 1.5, "No shared resources/rules": 1
-    }),
-    ("How would you describe the coordination mechanisms?", {
-        "Formalized and effective": 3, "Mostly formalized": 2.5,
-        "Moderate": 2, "Sparsely formalized": 1.5, "No formal coordination": 1
+        "High trust and clear transparency": 3, "Generally good": 2.5, "Moderate": 2, "Low trust or opaque": 1.5, "No trust/opaque": 1
     }),
 ]
 Q_RESEARCH = [
     ("How structured was participation in the research process?", {
-        "Broad and structured": 3, "Structured but not constant": 2.5,
-        "Moderate": 2, "Limited": 1.5, "None": 1
-    }),
-    ("How were contributions recognized in the research process?", {
-        "Formal and explicit recognition": 3, "Present but not systematic": 2.5,
-        "Occasional": 2, "Minimal": 1.5, "No recognition": 1
-    }),
-    ("Was there a clear strategy for open research?", {
-        "Fully defined and implemented": 3, "Mostly defined": 2.5,
-        "Partially developed": 2, "Weak strategy": 1.5, "No strategy": 1
+        "Broad and structured": 3, "Structured but not constant": 2.5, "Moderate": 2, "Limited": 1.5, "None": 1
     }),
 ]
 
@@ -383,8 +451,7 @@ def annotate_clustered_points(ax, positions, r_points=18):
         else:
             angles = np.linspace(0, 2*np.pi, k, endpoint=False)
             for name, ang in zip(names, angles):
-                dx = r_points * np.cos(ang)
-                dy = r_points * np.sin(ang)
+                dx = r_points * np.cos(ang); dy = r_points * np.sin(ang)
                 txt = ax.annotate(
                     name, xy=(x, y), xytext=(dx, dy), textcoords='offset points',
                     ha='center', va='center', fontsize=9, color=PRIMARY,
@@ -393,144 +460,104 @@ def annotate_clustered_points(ax, positions, r_points=18):
                 )
                 txt.set_path_effects([pe.Stroke(linewidth=3, foreground="white"), pe.Normal()])
 
-# =============================================================================
-# APP ENTRY — Sidebar mode switch
-# =============================================================================
+# ===============================
+# Sidebar – Analysis mode & opciones
+# ===============================
 st.title("Openness Assessment")
-st.caption("Two analysis modes: (A) Questionnaire 1–5; (B) 2-Axis Matrix 1–3")
-
+st.caption("Mode A: Questionnaire 1–5 · Mode B: 2-Axis Matrix 1–3")
 mode = st.sidebar.selectbox("Analysis mode", ["A) Questionnaire (1–5)", "B) 2-Axis Matrix (1–3)"])
 
-# =============================================================================
-# MODE A (with Polar Bar default)
-# =============================================================================
+# umbrales y gráficos (para Modo A)
+low_max = st.sidebar.number_input("Low if mean <", min_value=1.0, max_value=5.0, value=2.5, step=0.1, key="low_A")
+med_max = st.sidebar.number_input("Medium if mean ≤", min_value=1.0, max_value=5.0, value=3.5, step=0.1, key="med_A")
+chart_type = st.sidebar.selectbox("Chart type", ["Polar Bar", "Radar"], key="chart_A")
+chart_px   = st.sidebar.slider("Chart width (px)", 420, 900, 560, 10, key="chart_px_A")
+if med_max < low_max:
+    st.sidebar.warning("`Medium ≤` should be ≥ `Low <`. Adjust thresholds.")
+only_low_recs = st.sidebar.checkbox(
+    "Show only Low-level recommendations",
+    value=True, key="only_low_recs"
+)
+
+# ===============================
+# MODE A (cuestionario 1–5)
+# ===============================
 def render_mode_A():
     st.markdown("<div class='section'><div class='block-title'>Questionnaire (1–5)</div>", unsafe_allow_html=True)
 
-    # thresholds + chart options
-    low_max = st.sidebar.number_input("Low if mean <", min_value=1.0, max_value=5.0, value=2.5, step=0.1, key="low_A")
-    med_max = st.sidebar.number_input("Medium if mean ≤", min_value=1.0, max_value=5.0, value=3.5, step=0.1, key="med_A")
-    chart_type = st.sidebar.selectbox("Chart type", ["Polar Bar", "Radar"], key="chart_A")  # Polar Bar default
-    chart_px   = st.sidebar.slider("Chart width (px)", 420, 900, 560, 10, key="chart_px_A")
-    if med_max < low_max:
-        st.sidebar.warning("`Medium ≤` should be ≥ `Low <`. Adjust thresholds.")
+    items = load_aperto_items()
+    df_items = pd.DataFrame(items, columns=APERTO_COLS)
+    dim_order = preserve_order(df_items["Dimension of openness"].tolist())
+    groups = group_by_dimension(items)
 
-    data = pd.DataFrame(APERTO_ITEMS, columns=APERTO_COLS)
-    with st.expander("Embedded items (preview)"):
-        st.dataframe(data.head(10), use_container_width=True)
-
-    dim_order = preserve_order(data["Dimension of openness"].tolist())
-    variable_scores = {}
-    total_qs = len(data); answered = 0
-
+    # Render preguntas
+    all_scores: Dict[str, int] = {}
     for dim in dim_order:
-        subset = data[data["Dimension of openness"] == dim]
-        if subset.empty: continue
-        st.markdown(f"### {dim}")
-        cols = st.columns(3)
-        for i, row in subset.reset_index(drop=True).iterrows():
-            sel = cols[i % 3]
-            var_code = str(row["Variable"]).strip()
-            q_text   = str(row["Questions"]).strip()
-            left_1   = str(row["Scale_1_text"]).strip()
-            right_5  = str(row["Scale_5_text"]).strip()
+        subset = groups.get(dim, [])
+        if not subset: continue
+        with st.container():
+            st.markdown("---")
+            block_scores = render_aperto_block(subset, block_title=dim)
+            all_scores.update(block_scores)
 
-            value = sel.slider(f"{var_code}: {q_text}", 1, 5, 3, 1, key=f"A_{var_code}")
-            variable_scores[var_code] = int(value); answered += 1
-
-            lcol, rcol = sel.columns(2)
-            lcol.caption(f"1: {left_1}" if left_1 else "1")
-            rcol.caption(f"5: {right_5}" if right_5 else "5")
-
-    st.progress(int((answered / total_qs) * 100), text=f"{int((answered / total_qs) * 100)}% completed")
     st.markdown("</div>", unsafe_allow_html=True)
     st.divider()
 
-    # results
-    variables_df = data.assign(
-        Score=data["Variable"].map(variable_scores).astype(float),
-        Dimension=data["Dimension of openness"],
-        Question=data["Questions"]
-    )[["Variable","Dimension","Question","Score"]]
+    # Resultados
+    #st.header("Summary")
+    dim_df = compute_dimension_averages(all_scores, groups)
+    dim_df = dim_df.rename(columns={"Avg (1–5)":"MeanScore", "Dimension":"Dimension"})
+    dim_df["Classification"] = dim_df["MeanScore"].apply(lambda x: classify_openness(x, low_max, med_max))
 
-    dim_means = variables_df.groupby("Dimension", sort=False)["Score"].mean().reindex(dim_order)
-    dimensions_df = pd.DataFrame({
-        "Dimension": dim_order,
-        "MeanScore": [round(dim_means.get(d, np.nan), 3) for d in dim_order],
-        "n_Variables": [int((variables_df["Dimension"] == d).sum()) for d in dim_order]
-    })
-    dimensions_df["Classification"] = dimensions_df["MeanScore"].apply(lambda x: classify_openness(x, low_max, med_max))
+    # Tablas
+    #st.dataframe(dim_df, use_container_width=True, hide_index=True)
 
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader("Variable scores")
-        st.dataframe(variables_df, use_container_width=True, hide_index=True)
-    with c2:
-        st.subheader("Dimension scores")
-        st.dataframe(dimensions_df, use_container_width=True, hide_index=True)
+    # Visualización
+    st.subheader("Visualization")
+    fig = plot_polar_bar(dim_df, size_px=chart_px) if chart_type=="Polar Bar" else plot_radar(dim_df, size_px=chart_px)
+    buf = io.BytesIO(); fig.savefig(buf, format="png", dpi=120, bbox_inches="tight", pad_inches=0.15); plt.close(fig)
+    st.image(buf.getvalue(), width=chart_px)
+    st.download_button(f"Download {chart_type} (PNG)", buf.getvalue(),
+                       f"openness_{chart_type.lower().replace(' ','_')}_{date.today()}.png",
+                       "image/png", type="secondary")
 
-    # visualization (always fully visible)
-    st.markdown("<h3 class='center-title'>Visualization</h3>", unsafe_allow_html=True)
-    if chart_type == "Polar Bar":
-        fig = plot_polar_bar(dimensions_df, size_px=chart_px)
-    else:
-        fig = plot_radar(dimensions_df, size_px=chart_px)
-
-    png_buf = io.BytesIO()
-    fig.savefig(png_buf, format="png", dpi=120, bbox_inches="tight", pad_inches=0.15)
-    plt.close(fig)
-    st.image(png_buf.getvalue(), width=chart_px)
-    st.download_button(
-        label=f"Download {chart_type} (PNG)",
-        data=png_buf.getvalue(),
-        file_name=f"openness_{chart_type.lower().replace(' ','_')}_{date.today()}.png",
-        mime="image/png",
-        type="secondary"
-    )
-
-    # -----------------------------
-    # Recommendations (NEW SYSTEM)
-    # -----------------------------
-    st.markdown("<h3>Recommendations</h3>", unsafe_allow_html=True)
+    # Recomendaciones
+    # --- Recommendations ---
+    st.markdown("### Recommendations")
     rec_rows = []
-    for _, row in dimensions_df.iterrows():
-        dim = row["Dimension"]; cls = row["Classification"]
-        rec = get_recommendation(dim, cls)
-        rec_rows.append({"Dimension": dim, "Classification": cls, "Recommendation": rec})
-    recommendations_df = pd.DataFrame(rec_rows, columns=["Dimension","Classification","Recommendation"])
+    for _, r in dim_df.iterrows():
+        dim = r["Dimension"]; cls = r["Classification"]
+        rec_rows.append({
+            "Dimension": dim,
+            "Classification": cls,
+            "Recommendation": get_recommendation(dim, cls)
+        })
+    rec_df = pd.DataFrame(rec_rows)
 
+    # Orden y filtro
     order = {"Low":0, "Medium":1, "High":2, "N/A":3}
-    recommendations_df = recommendations_df.sort_values(["Classification","Dimension"], key=lambda s: s.map(order))
+    rec_df = rec_df.sort_values(["Classification","Dimension"], key=lambda s: s.map(order))
+    if only_low_recs:
+        rec_df = rec_df[rec_df["Classification"] == "Low"]
 
-    for _, r in recommendations_df.iterrows():
-        cls = str(r["Classification"]).lower()
+    # Render de tarjetas
+    for _, r in rec_df.iterrows():
+        cls = r["Classification"].lower()
         card_class = "card-low" if cls=="low" else "card-medium" if cls=="medium" else "card-high"
-        st.markdown(
-            f"""
-            <div class="card {card_class}">
-              <div class="block-title">{r['Dimension']} — {r['Classification']}</div>
-              <div>{r['Recommendation']}</div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
+        st.markdown(f"""
+        <div class="card {card_class}">
+          <div class="block-title">{r['Dimension']} — {r['Classification']}</div>
+          <div>{r['Recommendation']}</div>
+        </div>
+        """, unsafe_allow_html=True)
 
-    # CSV downloads
-    st.markdown("#### Downloads")
-    vbuf = io.StringIO(); variables_df.to_csv(vbuf, index=False)
-    dbuf = io.StringIO(); dimensions_df.to_csv(dbuf, index=False)
-    rbuf = io.StringIO(); recommendations_df.to_csv(rbuf, index=False)
-    d1, d2, d3 = st.columns(3)
-    with d1: st.download_button("Variable scores (CSV)", vbuf.getvalue(), f"openness_variable_scores_{date.today()}.csv", "text/csv", key="vA")
-    with d2: st.download_button("Dimension scores (CSV)", dbuf.getvalue(), f"openness_dimension_scores_{date.today()}.csv", "text/csv", key="dA")
-    with d3: st.download_button("Recommendations (CSV)", rbuf.getvalue(), f"openness_recommendations_{date.today()}.csv", "text/csv", key="rA")
 
-# =============================================================================
-# MODE B
-# =============================================================================
+# ===============================
+# MODE B (matriz 1–3)
+# ===============================
 def render_mode_B():
     st.markdown("### 2-Axis Matrix: Level of Openness vs. Regulation/Autonomy (1–3 scale)")
-    st.markdown("For each dimension, rate items on a 1–3 scale (0.5 steps in options). Then place each dimension on the matrix: **X = Level of Openness (1=Low, 2=Medium, 3=High)**; **Y = Regulation vs. Autonomy (1=More Regulated/Exogenous, 2=Mixed, 3=More Autonomous/Endogenous)**.")
+    st.markdown("Rate items on a 1–3 scale (0.5 steps). X=Level of Openness (1 Low – 3 High); Y=Regulation→Autonomy (1 More Regulated – 3 More Autonomous).")
 
     st.divider()
     s1, y1 = collect_scores_en("1. Open Engagement", Q_ENGAGEMENT, "B_collab")
@@ -543,10 +570,8 @@ def render_mode_B():
 
     if st.button("Compute scores (Matrix)"):
         def avg(lst): return round(float(np.mean(lst)), 2) if len(lst) else np.nan
-
         x_scores = {"Engagement": avg(s1), "Application": avg(s2), "Interaction": avg(s3), "Research": avg(s4)}
         y_scores = {"Engagement": y1,     "Application": y2,     "Interaction": y3,     "Research": y4}
-
         dfB = pd.DataFrame({
             "Dimension": list(x_scores.keys()),
             "X_LevelOpenness(1-3)": [x_scores[k] for k in x_scores],
@@ -578,22 +603,14 @@ def render_mode_B():
         ax.set_xticks([1, 2, 3]); ax.set_yticks([1, 2, 3])
         ax.set_xticklabels(["Low (1)", "Medium (2)", "High (3)"])
         ax.set_yticklabels(["More Regulated (1)", "Mixed (2)", "More Autonomous (3)"])
-        ax.set_xlabel("Level of Openness")
-        ax.set_ylabel("Regulation vs. Autonomy")
+        ax.set_xlabel("Level of Openness"); ax.set_ylabel("Regulation vs. Autonomy")
         ax.set_title("2-Axis Matrix: Openness vs. Regulation", color=PRIMARY)
         ax.grid(True, linestyle="--", alpha=0.35, zorder=0)
         st.pyplot(fig)
 
-        st.markdown("#### Interpretation")
-        for _, r in dfB.iterrows():
-            st.markdown(f"- **{r['Dimension']}**: Openness={r['X_LevelOpenness(1-3)']} → **{r['Band']}**, Autonomy={r['Y_Regulation→Autonomy(1-3)']}.")
-
 # --------- Route switch ----------
-if mode.startswith("A"):
-    render_mode_A()
-else:
-    render_mode_B()
-
+if mode.startswith("A"): render_mode_A()
+else: render_mode_B()
 st.divider()
 st.markdown('*Copyright (C) 2025. CIRAD*')
 st.caption('**Authors: Alejandro Taborda A., (latabordaa@unal.edu.co), Chloé Lecombe (chloe.lecomte@cirad.fr)**')
