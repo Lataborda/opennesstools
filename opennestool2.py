@@ -20,7 +20,7 @@ from PIL import Image
 # ===============================
 # Page config & theme accents
 # ===============================
-st.set_page_config(page_title="Openness Assessment (v4)", layout="wide")
+st.set_page_config(page_title="Openness Assessment", layout="wide")
 PRIMARY = "#1F4E5F"   # petroleum blue
 ACCENT  = "#3BAA8F"   # aqua green
 LIGHT   = "#F4F6F8"   # light gray
