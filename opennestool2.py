@@ -27,7 +27,7 @@ LIGHT   = "#F4F6F8"   # light gray
 GREY_TXT  = "#9CA3AF"
 GRID_GREY = "#E5E7EB"
 
-APP_TITLE = "Openness Assessment (v4)"
+APP_TITLE = "Openness Assessment"
 APERTO_COLS = ["Dimension of openness","Variable","Questions","Scale_5_text","Scale_1_text"]
 SURVEY2_PATH = Path("/mnt/data/Survey2.xlsx")
 
