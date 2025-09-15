@@ -342,17 +342,32 @@ def plot_radar(dimensions_df, size_px=560):
 # ===============================
 # Preguntas (v3) – radios horizontales sin fila de números superior
 # ===============================
-def render_likert_question(code: str, title: str, caption: str, left_anchor: str, right_anchor: str, key: Optional[str]=None) -> str:
+def render_likert_question(code: str, title: str, caption: str,
+                           left_anchor: str, right_anchor: str,
+                           key: Optional[str]=None) -> str:
     key = key or f"{code}_radio"
+
+    # Título grande
     st.subheader(title)
-    if caption: st.caption(caption)
+
+    
     colL, colC, colR = st.columns([3,4,3], vertical_alignment="top")
-    with colL: st.markdown(f"<div class='aperto-anchor'>{left_anchor}</div>", unsafe_allow_html=True)
+    with colL:
+        st.markdown(f"<div class='aperto-anchor'>{left_anchor}</div>", unsafe_allow_html=True)
     with colC:
-        choice = st.radio(label="", options=["1","2","3","4","5"], horizontal=True, label_visibility="collapsed", key=key)
-    with colR: st.markdown(f"<div class='aperto-anchor'>{right_anchor}</div>", unsafe_allow_html=True)
+        choice = st.radio(
+            label="",
+            options=["1","2","3","4","5"],
+            horizontal=True,
+            label_visibility="collapsed",
+            key=key
+        )
+    with colR:
+        st.markdown(f"<div class='aperto-anchor'>{right_anchor}</div>", unsafe_allow_html=True)
+
     st.markdown(f"**Selected:** {choice}")
     return choice
+
 
 def render_aperto_block(items: List[Dict[str, Any]], block_title: Optional[str]=None) -> Dict[str, int]:
     if block_title: st.markdown(f"### {block_title}")
